@@ -1,15 +1,13 @@
 import { Component, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule } from '@angular/forms';
-import { z } from 'zod';
 
 import {
   createFormSchema,
-  FormState,
+  FormSchema,
   StringField,
   BooleanField,
   SelectField,
-  MaterialUIAdapter,
   ZgFormDirective,
   ZgAutoFieldComponent,
   createFormGroup
@@ -30,12 +28,12 @@ import {
           <h2>Create Account</h2>
         </div>
 
-        <form [formGroup]="form" zgForm (ngSubmit)="onSubmit()">
-          @for (field of fields; track field.key) {
+        <form [formGroup]="form" (ngSubmit)="onSubmit()">
+          @for (field of schema.getFields(); track field.name) {
             @if (!shouldHide(field)) {
-              <div class="field-row" [class.conditional]="field.key === 'company'">
-                <zg-auto-field [field]="field" [adapter]="adapter" />
-                @if (field.key === 'company') {
+              <div class="field-row" [class.conditional]="field.name === 'company'">
+                <zg-auto-field [field]="field" [formControlName]="field.name" />
+                @if (field.name === 'company') {
                   <span class="badge">Conditional</span>
                 }
               </div>
@@ -123,38 +121,28 @@ import {
   `]
 })
 export class RegistrationComponent {
-  adapter = new MaterialUIAdapter();
   submitted = signal<any>(null);
 
-  accountType = signal<string>('personal');
-
-  fields = [
-    new StringField({ key: 'firstName', label: 'First Name', validators: z.string().min(2) }),
-    new StringField({ key: 'lastName', label: 'Last Name', validators: z.string().min(2) }),
-    new StringField({ key: 'email', label: 'Email', validators: z.string().email() }),
-    new SelectField({
-      key: 'accountType',
-      label: 'Account Type',
+  schema = createFormSchema([
+    new StringField('firstName', 'First Name', { minLength: 2, required: true }),
+    new StringField('lastName', 'Last Name', { minLength: 2, required: true }),
+    new StringField('email', 'Email', { email: true, required: true }),
+    new SelectField('accountType', 'Account Type', {
       options: [
         { value: 'personal', label: 'Personal' },
         { value: 'business', label: 'Business' }
       ]
     }),
-    new StringField({ key: 'company', label: 'Company Name', validators: z.string().min(2) }),
-    new StringField({
-      key: 'password',
-      label: 'Password',
-      fieldType: 'password',
-      validators: z.string().min(8).regex(/[A-Z]/).regex(/[0-9]/)
-    }),
-    new BooleanField({ key: 'newsletter', label: 'Subscribe to newsletter', defaultValue: true }),
-    new BooleanField({ key: 'terms', label: 'I accept terms and conditions' }),
-  ];
+    new StringField('company', 'Company Name', { minLength: 2 }),
+    new StringField('password', 'Password', { minLength: 8, required: true }),
+    new BooleanField('newsletter', 'Subscribe to newsletter', {}),
+    new BooleanField('terms', 'I accept terms and conditions', { required: true }),
+  ]);
 
-  form = createFormGroup(this.fields);
+  form = createFormGroup(this.schema);
 
   shouldHide(field: any): boolean {
-    if (field.key === 'company') {
+    if (field.name === 'company') {
       return this.form.get('accountType')?.value !== 'business';
     }
     return false;

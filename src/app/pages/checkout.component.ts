@@ -1,13 +1,13 @@
-import { Component, signal } from '@angular/core';
+import { Component, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule } from '@angular/forms';
-import { z } from 'zod';
 
 import {
+  createFormSchema,
   StringField,
+  NumberField,
   SelectField,
   BooleanField,
-  MaterialUIAdapter,
   ZgFormDirective,
   ZgAutoFieldComponent,
   createFormGroup
@@ -18,300 +18,290 @@ import {
   standalone: true,
   imports: [CommonModule, ReactiveFormsModule, ZgFormDirective, ZgAutoFieldComponent],
   template: `
-    <h1>Checkout</h1>
-    <p>Multi-step checkout flow with conditional billing and payment fields.</p>
+    <h1>Checkout Flow</h1>
+    <p>Multi-step checkout with different field types.</p>
 
-    <div class="layout">
-      <div class="steps">
-        <!-- Step Indicator -->
-        <div class="step-indicator">
-          @for (s of stepLabels; track $index) {
-            <div class="step" [class.active]="step() >= $index" [class.done]="step() > $index">
-              <div class="num">{{ $index + 1 }}</div>
-              <div class="label">{{ s }}</div>
-            </div>
-          }
-        </div>
+    <div class="checkout-container">
+      <!-- Progress Steps -->
+      <div class="progress-bar">
+        @for (s of steps; track s.id; let i = $index) {
+          <div class="step" [class.active]="currentStep() >= i" [class.current]="currentStep() === i">
+            <div class="step-number">{{ i + 1 }}</div>
+            <div class="step-label">{{ s.label }}</div>
+          </div>
+        }
+      </div>
 
+      <div class="step-content">
         <!-- Step 1: Shipping -->
-        @if (step() === 0) {
+        @if (currentStep() === 0) {
           <div class="card">
             <div class="card-header">
               <span class="icon">📦</span>
-              <h2>Shipping Address</h2>
+              <h2>Shipping Information</h2>
             </div>
-            <form [formGroup]="shippingForm" zgForm (ngSubmit)="next()">
-              @for (field of shippingFields; track field.key) {
+
+            <form [formGroup]="shippingForm">
+              @for (field of shippingSchema.getFields(); track field.name) {
                 <div class="field-row">
-                  <zg-auto-field [field]="field" [adapter]="adapter" />
+                  <zg-auto-field [field]="field" [formControlName]="field.name" />
                 </div>
               }
-              <button type="submit" class="btn btn-primary">Continue to Billing</button>
             </form>
+
+            <button class="btn btn-primary" (click)="nextStep()" [disabled]="!shippingForm.valid">
+              Continue to Payment
+            </button>
           </div>
         }
 
-        <!-- Step 2: Billing -->
-        @if (step() === 1) {
-          <div class="card">
-            <div class="card-header">
-              <span class="icon">🧾</span>
-              <h2>Billing Address</h2>
-            </div>
-            <form [formGroup]="billingForm" zgForm (ngSubmit)="next()">
-              @for (field of billingFields; track field.key) {
-                @if (!shouldHideBilling(field)) {
-                  <div class="field-row">
-                    <zg-auto-field [field]="field" [adapter]="adapter" />
-                  </div>
-                }
-              }
-              <div class="actions">
-                <button type="button" class="btn btn-secondary" (click)="back()">Back</button>
-                <button type="submit" class="btn btn-primary">Continue to Payment</button>
-              </div>
-            </form>
-          </div>
-        }
-
-        <!-- Step 3: Payment -->
-        @if (step() === 2) {
+        <!-- Step 2: Payment -->
+        @if (currentStep() === 1) {
           <div class="card">
             <div class="card-header">
               <span class="icon">💳</span>
-              <h2>Payment</h2>
+              <h2>Payment Details</h2>
             </div>
-            <form [formGroup]="paymentForm" zgForm (ngSubmit)="complete()">
-              @for (field of paymentFields; track field.key) {
-                @if (!shouldHidePayment(field)) {
-                  <div class="field-row">
-                    <zg-auto-field [field]="field" [adapter]="adapter" />
-                  </div>
-                }
+
+            <form [formGroup]="paymentForm">
+              @for (field of paymentSchema.getFields(); track field.name) {
+                <div class="field-row">
+                  <zg-auto-field [field]="field" [formControlName]="field.name" />
+                </div>
               }
-              <div class="actions">
-                <button type="button" class="btn btn-secondary" (click)="back()">Back</button>
-                <button type="submit" class="btn btn-primary">Place Order</button>
-              </div>
             </form>
+
+            <div class="btn-group">
+              <button class="btn btn-secondary" (click)="prevStep()">Back</button>
+              <button class="btn btn-primary" (click)="nextStep()" [disabled]="!paymentForm.valid">
+                Review Order
+              </button>
+            </div>
           </div>
         }
 
-        <!-- Complete -->
-        @if (step() === 3) {
-          <div class="card success">
-            <div class="success-icon">✅</div>
-            <h2>Order Complete!</h2>
-            <p>Order #: {{ orderNumber }}</p>
+        <!-- Step 3: Review -->
+        @if (currentStep() === 2) {
+          <div class="card">
+            <div class="card-header">
+              <span class="icon">✅</span>
+              <h2>Review Order</h2>
+            </div>
+
+            <div class="review-section">
+              <h3>Shipping</h3>
+              <p>{{ shippingForm.get('fullName')?.value }}</p>
+              <p>{{ shippingForm.get('address')?.value }}, {{ shippingForm.get('city')?.value }}</p>
+              <p>{{ shippingForm.get('country')?.value }}</p>
+            </div>
+
+            <div class="review-section">
+              <h3>Payment</h3>
+              <p>Card ending in •••• {{ (paymentForm.get('cardNumber')?.value || '').slice(-4) }}</p>
+            </div>
+
+            <div class="btn-group">
+              <button class="btn btn-secondary" (click)="prevStep()">Back</button>
+              <button class="btn btn-success" (click)="placeOrder()">Place Order</button>
+            </div>
+          </div>
+        }
+
+        <!-- Order Complete -->
+        @if (currentStep() === 3) {
+          <div class="card success-card">
+            <div class="success-icon">🎉</div>
+            <h2>Order Placed!</h2>
+            <p>Thank you for your order. Your order number is #{{ orderNumber() }}</p>
             <button class="btn btn-primary" (click)="reset()">New Order</button>
           </div>
         }
       </div>
 
-      <!-- Order Summary -->
-      <div class="summary card">
-        <h3>Order Summary</h3>
-        <div class="items">
-          @for (item of cartItems; track item.name) {
-            <div class="item">
-              <span>{{ item.name }} x{{ item.qty }}</span>
-              <span>\${{ item.price * item.qty }}</span>
-            </div>
-          }
-        </div>
-        <hr>
-        <div class="total">
-          <span>Total</span>
-          <span>\${{ total }}</span>
+      <!-- Order Summary Sidebar -->
+      <div class="sidebar">
+        <div class="card">
+          <h3>Order Summary</h3>
+          <div class="summary-item">
+            <span>Subtotal</span>
+            <span>$99.00</span>
+          </div>
+          <div class="summary-item">
+            <span>Shipping</span>
+            <span>$5.00</span>
+          </div>
+          <div class="summary-item total">
+            <span>Total</span>
+            <span>$104.00</span>
+          </div>
         </div>
       </div>
     </div>
   `,
   styles: [`
-    .layout {
+    .checkout-container {
       display: grid;
-      grid-template-columns: 2fr 1fr;
+      grid-template-columns: 1fr 300px;
+      grid-template-rows: auto 1fr;
       gap: 2rem;
-      align-items: start;
     }
 
-    .step-indicator {
+    .progress-bar {
+      grid-column: 1 / -1;
       display: flex;
-      justify-content: space-between;
-      margin-bottom: 2rem;
-      padding: 1rem;
+      justify-content: center;
+      gap: 3rem;
+      padding: 1.5rem;
       background: white;
       border-radius: 12px;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-
-      .step {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        flex: 1;
-
-        .num {
-          width: 32px;
-          height: 32px;
-          border-radius: 50%;
-          background: #e2e8f0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-weight: 600;
-          margin-bottom: 0.5rem;
-        }
-
-        &.active .num { background: #667eea; color: white; }
-        &.done .num { background: #48bb78; color: white; }
-
-        .label { font-size: 0.8rem; color: #718096; }
-        &.active .label { color: #2d3748; font-weight: 500; }
-      }
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
     }
 
-    .field-row { margin-bottom: 1rem; }
+    .step {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+      opacity: 0.4;
 
-    .actions {
+      &.active { opacity: 1; }
+      &.current .step-number { background: #667eea; color: white; }
+
+      .step-number {
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        background: #e2e8f0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 600;
+      }
+
+      .step-label { font-size: 0.875rem; color: #4a5568; }
+    }
+
+    .step-content .card { padding: 2rem; }
+    .field-row { margin-bottom: 1.25rem; }
+
+    .btn-group {
       display: flex;
       gap: 1rem;
-      margin-top: 1rem;
-      button { flex: 1; }
+      margin-top: 1.5rem;
+
+      .btn { flex: 1; }
     }
 
-    .btn-secondary {
-      background: #e2e8f0;
-      color: #4a5568;
-      &:hover { background: #cbd5e0; }
+    .sidebar .card {
+      h3 { margin: 0 0 1rem 0; font-size: 1rem; }
+
+      .summary-item {
+        display: flex;
+        justify-content: space-between;
+        padding: 0.75rem 0;
+        border-bottom: 1px solid #e2e8f0;
+        color: #718096;
+
+        &.total {
+          border: none;
+          font-weight: 600;
+          color: #1a202c;
+          font-size: 1.125rem;
+        }
+      }
     }
 
-    .success {
+    .review-section {
+      padding: 1rem;
+      background: #f7fafc;
+      border-radius: 8px;
+      margin-bottom: 1rem;
+
+      h3 { margin: 0 0 0.5rem 0; font-size: 0.875rem; color: #667eea; }
+      p { margin: 0.25rem 0; color: #4a5568; }
+    }
+
+    .success-card {
       text-align: center;
-      padding: 3rem;
+      padding: 3rem !important;
 
       .success-icon { font-size: 4rem; margin-bottom: 1rem; }
-      h2 { color: #48bb78; margin: 0 0 0.5rem 0; }
-      p { color: #718096; margin-bottom: 1rem; }
+      h2 { color: #48bb78; margin-bottom: 0.5rem; }
+      p { color: #718096; margin-bottom: 2rem; }
     }
 
-    .summary {
-      position: sticky;
-      top: 2rem;
-
-      h3 { margin: 0 0 1rem 0; }
-
-      .item {
-        display: flex;
-        justify-content: space-between;
-        padding: 0.5rem 0;
-        font-size: 0.9rem;
-        color: #4a5568;
-      }
-
-      hr { border: none; border-top: 1px solid #e2e8f0; margin: 1rem 0; }
-
-      .total {
-        display: flex;
-        justify-content: space-between;
-        font-weight: 600;
-        font-size: 1.1rem;
-      }
-    }
+    .btn-success { background: #48bb78; }
+    .btn-success:hover { background: #38a169; }
 
     @media (max-width: 768px) {
-      .layout { grid-template-columns: 1fr; }
-      .summary { position: static; order: -1; }
+      .checkout-container { grid-template-columns: 1fr; }
+      .progress-bar { gap: 1rem; overflow-x: auto; }
     }
   `]
 })
 export class CheckoutComponent {
-  adapter = new MaterialUIAdapter();
-  step = signal(0);
-  stepLabels = ['Shipping', 'Billing', 'Payment'];
+  currentStep = signal(0);
+  orderNumber = signal('');
 
-  cartItems = [
-    { name: 'Angular T-Shirt', qty: 2, price: 29.99 },
-    { name: 'TypeScript Hoodie', qty: 1, price: 59.99 },
+  steps = [
+    { id: 'shipping', label: 'Shipping' },
+    { id: 'payment', label: 'Payment' },
+    { id: 'review', label: 'Review' }
   ];
 
-  get total() {
-    return this.cartItems.reduce((sum, i) => sum + i.price * i.qty, 0).toFixed(2);
-  }
-
-  orderNumber = '';
-
-  // Shipping fields
-  shippingFields = [
-    new StringField({ key: 'name', label: 'Full Name', validators: z.string().min(2) }),
-    new StringField({ key: 'address', label: 'Address', validators: z.string().min(5) }),
-    new StringField({ key: 'city', label: 'City' }),
-    new SelectField({
-      key: 'state',
-      label: 'State',
+  // Shipping schema
+  shippingSchema = createFormSchema([
+    new StringField('fullName', 'Full Name', { required: true, minLength: 2 }),
+    new StringField('email', 'Email', { required: true, email: true }),
+    new StringField('phone', 'Phone', { required: true }),
+    new StringField('address', 'Address', { required: true }),
+    new StringField('city', 'City', { required: true }),
+    new StringField('postalCode', 'Postal Code', { required: true }),
+    new SelectField('country', 'Country', {
+      required: true,
       options: [
-        { value: 'CA', label: 'California' },
-        { value: 'NY', label: 'New York' },
-        { value: 'TX', label: 'Texas' },
+        { value: 'TR', label: 'Turkey' },
+        { value: 'US', label: 'United States' },
+        { value: 'UK', label: 'United Kingdom' },
+        { value: 'DE', label: 'Germany' }
       ]
-    }),
-    new StringField({ key: 'zip', label: 'ZIP Code' }),
-  ];
+    })
+  ]);
 
-  shippingForm = createFormGroup(this.shippingFields);
+  shippingForm = createFormGroup(this.shippingSchema);
 
-  // Billing fields
-  billingFields = [
-    new BooleanField({ key: 'sameAsShipping', label: 'Same as shipping', defaultValue: true }),
-    new StringField({ key: 'billingName', label: 'Full Name' }),
-    new StringField({ key: 'billingAddress', label: 'Address' }),
-    new StringField({ key: 'billingCity', label: 'City' }),
-  ];
+  // Payment schema
+  paymentSchema = createFormSchema([
+    new StringField('cardNumber', 'Card Number', { required: true, minLength: 16, maxLength: 16 }),
+    new StringField('cardName', 'Name on Card', { required: true }),
+    new StringField('expiry', 'Expiry (MM/YY)', { required: true }),
+    new StringField('cvv', 'CVV', { required: true, minLength: 3, maxLength: 4 }),
+    new BooleanField('saveCard', 'Save card for future purchases', {})
+  ]);
 
-  billingForm = createFormGroup(this.billingFields);
+  paymentForm = createFormGroup(this.paymentSchema);
 
-  // Payment fields
-  paymentFields = [
-    new SelectField({
-      key: 'method',
-      label: 'Payment Method',
-      options: [
-        { value: 'card', label: 'Credit Card' },
-        { value: 'paypal', label: 'PayPal' },
-      ]
-    }),
-    new StringField({ key: 'cardNumber', label: 'Card Number', placeholder: '4242 4242 4242 4242' }),
-    new StringField({ key: 'expiry', label: 'Expiry', placeholder: 'MM/YY' }),
-    new StringField({ key: 'cvv', label: 'CVV', fieldType: 'password' }),
-  ];
-
-  paymentForm = createFormGroup(this.paymentFields);
-
-  shouldHideBilling(field: any): boolean {
-    if (field.key !== 'sameAsShipping') {
-      return this.billingForm.get('sameAsShipping')?.value === true;
+  nextStep() {
+    if (this.currentStep() < 2) {
+      this.currentStep.update(s => s + 1);
     }
-    return false;
   }
 
-  shouldHidePayment(field: any): boolean {
-    if (['cardNumber', 'expiry', 'cvv'].includes(field.key)) {
-      return this.paymentForm.get('method')?.value !== 'card';
+  prevStep() {
+    if (this.currentStep() > 0) {
+      this.currentStep.update(s => s - 1);
     }
-    return false;
   }
 
-  next() { this.step.update(s => s + 1); }
-  back() { this.step.update(s => s - 1); }
-
-  complete() {
-    this.orderNumber = 'ORD-' + Math.random().toString(36).substr(2, 9).toUpperCase();
-    this.step.set(3);
+  placeOrder() {
+    this.orderNumber.set(Math.random().toString(36).substring(2, 10).toUpperCase());
+    this.currentStep.set(3);
   }
 
   reset() {
-    this.step.set(0);
+    this.currentStep.set(0);
     this.shippingForm.reset();
-    this.billingForm.reset();
     this.paymentForm.reset();
+    this.orderNumber.set('');
   }
 }
